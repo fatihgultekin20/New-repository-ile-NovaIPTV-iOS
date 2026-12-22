@@ -2,6 +2,8 @@ name: IPA oluştur
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: macos-15-intel
@@ -27,7 +29,19 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/NovaIPTV.app Payload/
           zip -qry NovaIPTV.ipa Payload
           ls -la NovaIPTV.ipa
+          ls -la Payload/NovaIPTV.app Payload/NovaIPTV.app/Frameworks || true
       - uses: actions/upload-artifact@v4
         with:
           name: NovaIPTV-ipa
           path: NovaIPTV.ipa
+      - name: IPA'yı "ipa" dalına yükle (kolay indirme için)
+        if: github.ref == 'refs/heads/nova-ios'
+        run: |
+          mkdir -p /tmp/out && cp NovaIPTV.ipa /tmp/out/
+          cd /tmp/out
+          git init -q -b ipa
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add NovaIPTV.ipa
+          git commit -qm "NovaIPTV.ipa (${GITHUB_SHA::7})"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" ipa

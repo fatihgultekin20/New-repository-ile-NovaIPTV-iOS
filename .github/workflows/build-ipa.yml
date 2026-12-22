@@ -4,13 +4,12 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Araçlar
         run: |
           brew install xcodegen
-          sudo xcode-select -s /Applications/Xcode_15.4.app || true
           xcodebuild -version
       - name: Proje oluştur
         run: |

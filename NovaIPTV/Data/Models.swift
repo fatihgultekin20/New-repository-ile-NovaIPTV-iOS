@@ -50,13 +50,36 @@ struct Content: Identifiable, Hashable {
     let directURL: String?
     /// A-Z sıralaması için temizlenmiş isim ("TR: Film (2020)" -> "film")
     let sortName: String
+    /// Hızlı Türkçe sıralama anahtarı (ç, ğ, ı, ö, ş, ü doğru yerde)
+    let sortKey: String
+    /// Kalite kopyalarını eşleştirme anahtarı ("ATV HD" ve "ATV 4K" -> "atv")
+    let groupKey: String
+    /// Arama için küçük harfli isim
+    let lname: String
 
     init(id: String, name: String, icon: String?, categoryId: String?, providerRating: Double?,
          added: Double, year: String?, ext: String?, type: ContentType, directURL: String? = nil) {
         self.id = id; self.name = name; self.icon = icon; self.categoryId = categoryId
         self.providerRating = providerRating; self.added = added; self.year = year
         self.ext = ext; self.type = type; self.directURL = directURL
-        self.sortName = TitleCleaner.clean(name).0.lowercased(with: trLocale)
+        let clean = TitleCleaner.clean(name).0.lowercased(with: trLocale)
+        self.sortName = clean
+        self.groupKey = clean.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        self.lname = name.lowercased(with: trLocale)
+        var k = ""
+        k.reserveCapacity(clean.count + 4)
+        for ch in clean {
+            switch ch {
+            case "ç": k += "c\u{7F}"
+            case "ğ": k += "g\u{7F}"
+            case "ı": k += "h\u{7F}"
+            case "ö": k += "o\u{7F}"
+            case "ş": k += "s\u{7F}"
+            case "ü": k += "u\u{7F}"
+            default: k.append(ch)
+            }
+        }
+        self.sortKey = k
     }
 
     var key: String { "\(type.rawValue)_\(id)" }
@@ -112,6 +135,7 @@ enum SortOption: String, CaseIterable, Identifiable {
 }
 
 enum Sorter {
+    static func lessKey(_ a: Content, _ b: Content) -> Bool { a.sortKey < b.sortKey }
     static func less(_ a: String, _ b: String) -> Bool {
         a.compare(b, options: [.caseInsensitive], range: nil, locale: trLocale) == .orderedAscending
     }
@@ -119,17 +143,17 @@ enum Sorter {
     static func apply(_ list: [Content], _ sort: SortOption, rating: (Content) -> Double?) -> [Content] {
         switch sort {
         case .def: return list
-        case .nameAsc: return list.sorted { less($0.sortName, $1.sortName) }
-        case .nameDesc: return list.sorted { less($1.sortName, $0.sortName) }
+        case .nameAsc: return list.sorted { $0.sortKey < $1.sortKey }
+        case .nameDesc: return list.sorted { $0.sortKey > $1.sortKey }
         case .ratingDesc:   // puansızlar en sonda
             return list.sorted {
                 let a = rating($0) ?? -1, b = rating($1) ?? -1
-                return a != b ? a > b : less($0.sortName, $1.sortName)
+                return a != b ? a > b : $0.sortKey < $1.sortKey
             }
         case .ratingAsc:
             return list.sorted {
                 let a = rating($0) ?? 99, b = rating($1) ?? 99
-                return a != b ? a < b : less($0.sortName, $1.sortName)
+                return a != b ? a < b : $0.sortKey < $1.sortKey
             }
         case .newest: return list.sorted { $0.added > $1.added }
         }
@@ -213,6 +237,12 @@ enum Settings {
     static var autoAdult: Bool {
         get { d.object(forKey: "autoAdult") == nil ? true : d.bool(forKey: "autoAdult") }
         set { d.set(newValue, forKey: "autoAdult") }
+    }
+
+    /// Afiş boyutu: S (küçük), M (orta), L (büyük)
+    static var posterSize: String {
+        get { d.string(forKey: "posterSize") ?? "S" }
+        set { d.set(newValue, forKey: "posterSize") }
     }
 
     static var liveFormat: String {

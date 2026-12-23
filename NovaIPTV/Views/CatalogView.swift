@@ -16,6 +16,7 @@ final class CatalogVM: ObservableObject {
     @Published var pinRequest: PinRequest?
     @Published var lockVersion = 0
     private(set) var rawCats: [Category] = []
+    private var itemsVersion = 0
     private var loadTask: Task<Void, Never>?
 
     init(type: ContentType) {
@@ -34,7 +35,7 @@ final class CatalogVM: ObservableObject {
 
     /// "Tümü" listesinde gizlenecekler: yetişkin + şifresi girilmemiş kilitliler
     func hiddenIds() -> Set<String> {
-        Set(rawCats.filter { $0.id != allCategory && ($0.adult || Locks.needsPin(type, $0)) }.map(\.id))
+        Set(rawCats.filter { $0.id != allCategory && $0.id != favCategory && $0.id != recentCategory && ($0.adult || Locks.needsPin(type, $0)) }.map(\.id))
     }
 
     func lockIcon(_ c: Category) -> String {
@@ -58,7 +59,7 @@ final class CatalogVM: ObservableObject {
     private func proceed(_ c: Category) { if c.group { group = c } else { select(c) } }
 
     func toggleLock(_ c: Category) {
-        guard c.id != allCategory, c.id != backId else { return }
+        guard ![allCategory, backId, favCategory, recentCategory].contains(c.id) else { return }
         guard Locks.hasPin() else { error = "Önce Ayarlar > Kategori şifresi bölümünden şifre belirleyin."; return }
         let on = !Locks.isExplicit(type, c.id)
         if !on && c.adult && Settings.autoAdult { error = "Yetişkin kategorisi \"her zaman şifreli\". Kapatmak için Ayarlar'ı kullanın."; return }
@@ -70,16 +71,30 @@ final class CatalogVM: ObservableObject {
         }
     }
 
-    func visible(_ imdb: [String: Double]) -> [Content] {
-        var list = items
+    private var memoKey = ""
+    private var memo: [Content] = []
+
+    /// Görünen liste: yalnızca filtre/sıralama/veri değişince yeniden hesaplanır (hızlı kaydırma için)
+    func visible(_ imdb: [String: Double], favCount: Int = 0) -> [Content] {
+        let key = "\(selected?.id ?? "")|\(items.count)|\(itemsVersion)|\(sort.rawValue)|\(query)|\(minRating)|\(imdb.count)|\(favCount)|\(lockVersion)"
+        if key == memoKey { return memo }
+        var list = selected?.id == favCategory ? UserStore.shared.favList(type) : items
         if selected?.id == allCategory {
             let h = hiddenIds()
             if !h.isEmpty { list = list.filter { !h.contains($0.categoryId ?? "") } }
         }
         let q = query.trimmingCharacters(in: .whitespaces).lowercased(with: trLocale)
-        if !q.isEmpty { list = list.filter { $0.name.lowercased(with: trLocale).contains(q) } }
+        if !q.isEmpty { list = list.filter { $0.lname.contains(q) } }
         if minRating > 0 { list = list.filter { (rating($0, imdb) ?? 0) >= Double(minRating) } }
-        return Sorter.apply(list, sort) { rating($0, imdb) }
+        memo = Sorter.apply(list, sort) { rating($0, imdb) }
+        memoKey = key
+        return memo
+    }
+
+    /// Uzun basınca: favorilere ekle / çıkar
+    func toggleFav(_ c: Content) {
+        let add = UserStore.shared.toggleFav(c)
+        error = add ? "⭐ “\(c.name)” favorilere eklendi" : "“\(c.name)” favorilerden çıkarıldı"
     }
 
     func start() async {
@@ -90,12 +105,14 @@ final class CatalogVM: ObservableObject {
             }
             rawCats = raw
             let adults = raw.filter(\.adult)
-            categories = raw.filter { !$0.adult }
+            categories = [Category(id: favCategory, name: "⭐ Favoriler")]
+                + (type != .live ? [Category(id: recentCategory, name: "🆕 Son Eklenenler")] : [])
+                + raw.filter { !$0.adult }
             if !adults.isEmpty {
                 categories.append(Category(id: adultGroup, name: "🔞 Yetişkin (+18) (\(adults.count))", adult: true, group: true, children: adults))
             }
             // Şifresiz ilk gerçek kategori açılır
-            if let c = categories.first(where: { $0.id != allCategory && !$0.group && !Locks.needsPin(type, $0) }) ?? categories.first { select(c) }
+            if let c = categories.first(where: { ![allCategory, favCategory, recentCategory].contains($0.id) && !$0.group && !Locks.needsPin(type, $0) }) ?? categories.first { select(c) }
             else { loading = false }
             // Canlı TV'de kalite kopyaları için tüm liste arka planda
             if type == .live { _ = try? await AppStore.shared.items(.live, allCategory) }
@@ -109,10 +126,13 @@ final class CatalogVM: ObservableObject {
         selected = c
         loadTask?.cancel()
         loading = true; error = nil
+        if c.id == favCategory { items = []; itemsVersion += 1; loading = false; return }
         loadTask = Task {
             do {
-                let r = try await AppStore.shared.items(type, c.id)
-                if !Task.isCancelled { items = r; loading = false }
+                let r = c.id == recentCategory
+                    ? try await AppStore.shared.recent(type, hidden: hiddenIds())
+                    : try await AppStore.shared.items(type, c.id)
+                if !Task.isCancelled { items = r; itemsVersion += 1; loading = false }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription; loading = false }
             }
@@ -143,17 +163,32 @@ struct CatalogView: View {
         _vm = StateObject(wrappedValue: CatalogVM(type: type))
     }
 
+    @EnvironmentObject var user: UserStore
+
+    private var minWidth: CGFloat {
+        switch Settings.posterSize {
+        case "L": return type == .live ? 140 : 115
+        case "M": return type == .live ? 115 : 95
+        default: return type == .live ? 95 : 78
+        }
+    }
+
     var body: some View {
-        let list = vm.visible(ratings.ratings)
+        let list = vm.visible(ratings.ratings, favCount: user.favs.count)
         VStack(spacing: 0) {
             categoryBar
             if type != .live { filterBar(list) }
             if vm.loading { ProgressView().padding(8) }
             if let e = vm.error { Text(e).font(.footnote).foregroundStyle(.red).padding(.horizontal) }
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: type == .live ? 120 : 105), spacing: 12)], spacing: 14) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: minWidth), spacing: 10)], spacing: 12) {
                     ForEach(list) { c in
                         let card = PosterCard(content: c, rating: vm.rating(c, ratings.ratings), isIMDb: ratings.ratings[c.key] != nil)
+                            .contextMenu {
+                                Button { vm.toggleFav(c) } label: {
+                                    Label(user.isFav(c) ? "Favorilerden çıkar" : "Favorilere ekle", systemImage: user.isFav(c) ? "star.slash" : "star")
+                                }
+                            }
                         if type == .live {
                             Button {
                                 // Kategorideki tüm kanallar sıraya konur: kaydırarak kanal değiştirme
@@ -169,7 +204,8 @@ struct CatalogView: View {
                 }
                 .padding(12)
                 if !vm.loading && list.isEmpty {
-                    Text("İçerik bulunamadı").foregroundStyle(.secondary).padding(.top, 40)
+                    Text(vm.selected?.id == favCategory ? "Henüz favori yok.\nBir afişe basılı tutup \"Favorilere ekle\" deyin." : "İçerik bulunamadı")
+                        .multilineTextAlignment(.center).foregroundStyle(.secondary).padding(.top, 40)
                 }
             }
         }

@@ -8,6 +8,8 @@ struct NovaIPTVApp: App {
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        // Afiş önbelleği: kaydırma akıcı, ikinci açılışta resimler anında
+        URLCache.shared = URLCache(memoryCapacity: 64 * 1024 * 1024, diskCapacity: 300 * 1024 * 1024)
     }
 
     var body: some Scene {
@@ -17,6 +19,7 @@ struct NovaIPTVApp: App {
             }
             .environmentObject(store)
             .environmentObject(ratings)
+            .environmentObject(UserStore.shared)
             .preferredColorScheme(.dark)
             .tint(Color(red: 0.31, green: 0.55, blue: 1))
         }

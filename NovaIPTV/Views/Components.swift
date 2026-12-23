@@ -25,30 +25,67 @@ struct PosterCard: View {
     let content: Content
     let rating: Double?
     let isIMDb: Bool
+    @EnvironmentObject var user: UserStore
 
     var body: some View {
         let live = content.type == .live
-        VStack(alignment: .leading, spacing: 6) {
+        let w = content.type == .movie ? user.watch[content.key] : nil
+        let seriesStarted = content.type == .series && user.series[content.key] != nil
+        VStack(alignment: .leading, spacing: 4) {
             Color(white: 0.12)
-                .aspectRatio(live ? 1.4 : 2.0 / 3.0, contentMode: .fit)
+                .aspectRatio(live ? 1.5 : 2.0 / 3.0, contentMode: .fit)
                 .overlay {
                     AsyncImage(url: content.icon.flatMap { URL(string: $0) }) { phase in
                         if let img = phase.image {
                             img.resizable().aspectRatio(contentMode: live ? .fit : .fill)
                         } else {
                             Text(String(content.name.prefix(2)).uppercased())
-                                .font(.title2.bold()).foregroundStyle(.secondary)
+                                .font(.headline.bold()).foregroundStyle(.secondary)
                         }
                     }
-                    .padding(live ? 10 : 0)
+                    .padding(live ? 8 : 0)
+                }
+                .overlay(alignment: .topLeading) {
+                    if user.favs[content.key] != nil { Text("⭐").font(.caption).padding(4) }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if let rating, !live { RatingBadge(value: rating, imdb: isIMDb).padding(6) }
+                    if let rating, !live { RatingBadge(value: rating, imdb: isIMDb).scaleEffect(0.85).padding(3) }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(content.name).font(.caption).lineLimit(2).foregroundStyle(.primary)
+                .overlay(alignment: .bottomLeading) {
+                    if w?.watched == true { StatusPill(text: "✓ İzlendi", color: .green).padding(4) }
+                    else if seriesStarted { StatusPill(text: "▶ İzleniyor", color: .blue).padding(4) }
+                }
+                .overlay(alignment: .bottom) {
+                    if let w, !w.watched, let p = w.progress, p > 0.01 { ProgressLine(progress: p) }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            Text(content.name).font(.caption2).lineLimit(2).foregroundStyle(.primary)
         }
         .contentShape(Rectangle())
+    }
+}
+
+struct StatusPill: View {
+    let text: String
+    let color: Color
+    var body: some View {
+        Text(text).font(.system(size: 9, weight: .heavy)).foregroundStyle(.white)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(color.opacity(0.9), in: RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+/// İzleme ilerlemesi (afişin altında ince kırmızı çizgi)
+struct ProgressLine: View {
+    let progress: Double
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Color.black.opacity(0.5)
+                Color.red.frame(width: g.size.width * progress)
+            }
+        }
+        .frame(height: 3)
     }
 }
 

@@ -3,6 +3,7 @@ import SwiftUI
 struct DetailView: View {
     let content: Content
     @EnvironmentObject var ratings: RatingService
+    @EnvironmentObject var user: UserStore
     @State private var detail: Detail?
     @State private var error: String?
     @State private var season = 0
@@ -49,10 +50,13 @@ struct DetailView: View {
                                 let dur = parseDuration(detail?.duration)
                                 let ext = detail?.ext
                                 playItem = PlayItem(items: list.map {
-                                    $0.key == content.key ? QueueItem(title: $0.name, live: false, content: $0, ext: ext, durationSec: dur)
-                                                          : QueueItem(title: $0.name, live: false, content: $0)
+                                    $0.key == content.key ? QueueItem(title: $0.name, live: false, content: $0, ext: ext, durationSec: dur, resumeKey: $0.key)
+                                                          : QueueItem(title: $0.name, live: false, content: $0, resumeKey: $0.key)
                                 }, index: list.firstIndex(where: { $0.key == content.key }) ?? 0)
-                            } label: { Label("İzle", systemImage: "play.fill").frame(maxWidth: .infinity) }
+                            } label: {
+                                let w = user.watch[content.key]
+                                Label(w != nil && !(w!.watched) && w!.pos > 30 ? "Devam et" : "İzle", systemImage: "play.fill").frame(maxWidth: .infinity)
+                            }
                             .buttonStyle(.borderedProminent)
                             Button { if let u = movieURL { openInVLC(u) } } label: {
                                 Label("VLC ile aç", systemImage: "arrow.up.forward.app").frame(maxWidth: .infinity)
@@ -62,6 +66,15 @@ struct DetailView: View {
                                 Text("Bu dosya formatı iPhone oynatıcısında açılmayabilir, VLC ile açmayı deneyin.")
                                     .font(.caption2).foregroundStyle(.orange)
                             }
+                        }
+                        Button { user.toggleFav(content) } label: {
+                            Label(user.isFav(content) ? "Favorilerde" : "Favorilere ekle", systemImage: user.isFav(content) ? "star.fill" : "star")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        if let w = user.watch[content.key] {
+                            if w.watched { StatusPill(text: "✓ İzlendi", color: .green) }
+                            else if let p = w.progress { Text("%\(Int(p * 100)) izlendi").font(.caption).foregroundStyle(.secondary) }
                         }
                         if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                     }
@@ -83,7 +96,8 @@ struct DetailView: View {
                             let eps = seasons[season] ?? []
                             playItem = PlayItem(items: eps.map { x in
                                 QueueItem(title: "\(content.name) S\(x.season)B\(x.number) – \(x.title)", live: false,
-                                          url: AppStore.shared.episodeURL(x))
+                                          url: AppStore.shared.episodeURL(x),
+                                          resumeKey: UserStore.episodeKey(x.id), seriesKey: content.key)
                             }, index: eps.firstIndex(where: { $0.id == e.id }) ?? 0)
                         } label: { episodeRow(e) }
                         .buttonStyle(.plain)
@@ -115,10 +129,15 @@ struct DetailView: View {
 
     private func episodeRow(_ e: Episode) -> some View {
         HStack(spacing: 12) {
+            let w = user.watch[UserStore.episodeKey(e.id)]
             Color.black.frame(width: 110, height: 62)
                 .overlay {
                     AsyncImage(url: e.image.flatMap { URL(string: $0) }) { $0.resizable().scaledToFill() }
                         placeholder: { Image(systemName: "play.fill").foregroundStyle(.secondary) }
+                }
+                .overlay(alignment: .topLeading) { if w?.watched == true { StatusPill(text: "✓", color: .green).padding(3) } }
+                .overlay(alignment: .bottom) {
+                    if let w, !w.watched, let p = w.progress, p > 0.01 { ProgressLine(progress: p) }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 4) {

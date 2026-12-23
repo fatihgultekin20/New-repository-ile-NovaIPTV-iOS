@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var allowed = Settings.qualityAllowed
     @State private var bufferHigh = Settings.bufferHigh
     @State private var engine = Settings.engine
+    @State private var poster = Settings.posterSize
     @State private var autoAdult = Settings.autoAdult
     @State private var hasPin = Locks.hasPin()
     @State private var pinRequest: PinRequest?
@@ -26,6 +27,13 @@ struct SettingsView: View {
                     Link("Ücretsiz anahtar al (omdbapi.com)", destination: URL(string: "https://www.omdbapi.com/apikey.aspx")!)
                 } header: { Text("IMDb puanları") } footer: {
                     Text("Gerçek IMDb puanları OMDb API ile alınır (ücretsiz: günde 1000 sorgu). Anahtar yoksa sağlayıcının (TMDB) puanı kullanılır.")
+                }
+
+                Section("Afiş boyutu") {
+                    Picker("Afiş boyutu", selection: $poster) {
+                        Text("Küçük").tag("S"); Text("Orta").tag("M"); Text("Büyük").tag("L")
+                    }
+                    .pickerStyle(.segmented)
                 }
 
                 Section("Varsayılan sıralama") {
@@ -120,6 +128,7 @@ struct SettingsView: View {
                         Settings.qualityAllowed = allowed
                         Settings.bufferHigh = bufferHigh
                         Settings.engine = engine
+                        Settings.posterSize = poster
                         dismiss()
                     }
                 }

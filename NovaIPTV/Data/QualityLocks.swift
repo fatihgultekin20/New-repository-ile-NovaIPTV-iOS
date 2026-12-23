@@ -42,10 +42,7 @@ enum Quality: String, CaseIterable {
 struct Variant { let q: Quality; let c: Content }
 
 enum Variants {
-    static func groupKey(_ c: Content) -> String {
-        TitleCleaner.clean(c.name).0.lowercased(with: trLocale)
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-    }
+    static func groupKey(_ c: Content) -> String { c.groupKey }
 
     /// Aynı kanal/filmin farklı kalitedeki kopyaları (iyiden kötüye); tek kopyada boş
     static func find(_ c: Content, in pool: [Content]) -> [Variant] {
@@ -92,7 +89,7 @@ enum Locks {
     static func removePin() { Settings.pinHash = ""; unlocked.removeAll() }
 
     static func isLocked(_ t: ContentType, _ c: Category) -> Bool {
-        guard hasPin(), c.id != allCategory, c.id != backId else { return false }
+        guard hasPin(), c.id != allCategory, c.id != backId, c.id != favCategory, c.id != recentCategory else { return false }
         if Settings.locks.contains(key(t, c.id)) { return true }
         if c.adult && (Settings.autoAdult || Settings.locks.contains(key(t, adultGroup))) { return true }
         return false

@@ -15,6 +15,8 @@ struct QueueItem {
     var url: URL? = nil           // bölüm gibi doğrudan adresler
     var ext: String? = nil
     var durationSec: Double = 0
+    var resumeKey: String? = nil    // kaldığı yer / izlendi kaydı
+    var seriesKey: String? = nil    // bölümse ait olduğu dizi ("İzleniyor" işareti)
 }
 
 /// Tam ekran oynatıcıyı açan öğe (kategori listesiyle birlikte)
@@ -219,6 +221,9 @@ final class PlayerModel: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var playing = true
     @Published var scrubbing = false
+    /// Daha önce yarıda bırakıldıysa sorulacak konum (sn)
+    @Published var resumeAsk: Double?
+    private var saveTick = 0
 
     var item: QueueItem { items[index] }
     var hasVariants: Bool { variants.count > 1 && variants.allSatisfy { $0.0 != nil } }
@@ -272,6 +277,8 @@ final class PlayerModel: ObservableObject {
     }
 
     func close() {
+        savePosition()
+        UserStore.shared.flush()
         if recording { toggleRecord() }
         timer?.invalidate(); timer = nil
         engine.stop()
@@ -290,6 +297,12 @@ final class PlayerModel: ObservableObject {
             variants = vs
             cur = hasVariants ? Variants.pick(vs.compactMap(\.0), mode: Settings.qualityMode, allowed: Settings.qualityAllowed) : 0
             guard !variants.isEmpty else { show("Yayın adresi bulunamadı"); return }
+            // Yarıda bırakıldıysa sor: kaldığı yerden mi, baştan mı?
+            if !it.live, let k = it.resumeKey, let w = UserStore.shared.entry(k),
+               !w.watched, w.pos > 30, w.dur <= 0 || w.pos < w.dur * 0.95 {
+                resumeAsk = w.pos
+                return
+            }
             playCurrent(0)
         }
     }
@@ -308,8 +321,26 @@ final class PlayerModel: ObservableObject {
         playing = true
     }
 
+    /// Devam sorusunun cevabı
+    func answerResume(_ fromSaved: Bool) {
+        let pos = resumeAsk ?? 0
+        resumeAsk = nil
+        playCurrent(fromSaved ? pos : 0)
+    }
+
+    /// Kalınan yeri kaydeder; %92'yi geçince "izlendi" olur
+    func savePosition() {
+        guard !items.isEmpty, !item.live, let k = item.resumeKey, wasReady else { return }
+        let pos = pendingSeek ?? engine.position
+        guard pos > 5 else { return }
+        UserStore.shared.save(k, pos: pos, dur: knownDuration)
+        if let s = item.seriesKey { UserStore.shared.touchSeries(s) }
+    }
+
     func step(_ d: Int) {
         guard items.count > 1 else { show("Listede başka öğe yok"); return }
+        savePosition()
+        resumeAsk = nil
         index = (index + d + items.count) % items.count
         triedVlc = false
         let wantVlc = PlayerModel.wantsVlc(live: item.live)
@@ -361,6 +392,8 @@ final class PlayerModel: ObservableObject {
         wasReady = true
     }
     private func ended() {
+        if let k = item.resumeKey { UserStore.shared.markWatched(k, dur: knownDuration) }
+        if let s = item.seriesKey { UserStore.shared.touchSeries(s) }
         if !item.live && items.count > 1 { step(1) }
     }
     private func failed(_ msg: String) {
@@ -458,6 +491,8 @@ final class PlayerModel: ObservableObject {
         duration = knownDuration
         playing = engine.isPlaying
         if recording { recSeconds = Int(now.timeIntervalSince(recStart)) }
+        saveTick += 1
+        if saveTick % 10 == 0 { savePosition() }   // 5 sn'de bir kalınan yeri kaydet
     }
 
     func show(_ text: String, _ seconds: Double = 2) {
@@ -606,6 +641,12 @@ struct PlayerScreen: View {
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        .alert(m.item.title, isPresented: Binding(get: { m.resumeAsk != nil }, set: { if !$0 && m.resumeAsk != nil { m.answerResume(true) } })) {
+            Button("▶ Kaldığım yerden devam et (\(fmt(m.resumeAsk ?? 0)))") { m.answerResume(true) }
+            Button("⟲ Baştan başla") { m.answerResume(false) }
+        } message: {
+            Text("Bu içeriği daha önce \(fmt(m.resumeAsk ?? 0)) noktasına kadar izlediniz.")
+        }
         .onAppear { poke() }
         .onDisappear { m.close() }
     }

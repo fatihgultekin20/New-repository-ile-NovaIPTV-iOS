@@ -91,12 +91,23 @@ final class AppStore: ObservableObject {
 
     func episodeURL(_ e: Episode) -> URL? { api?.episodeURL(e.id, e.ext) }
 
+    /// "Son Eklenenler": sağlayıcının en son eklediği içerikler (yeniden eskiye)
+    func recent(_ t: ContentType, hidden: Set<String>, limit: Int = 300) async throws -> [Content] {
+        let all = try await items(t, allCategory)
+        return await Task.detached(priority: .userInitiated) {
+            Array(all.filter { !hidden.contains($0.categoryId ?? "") }.sorted { $0.added > $1.added }.prefix(limit))
+        }.value
+    }
+
     /// Bellekteki listelerden kalite kopyalarını bulur (canlıda "Tümü" listesi yüklenir)
     func variants(_ c: Content, hidden: Set<String> = []) async -> [Variant] {
         var pool: [Content]
         if c.type == .live, let all = try? await items(.live, allCategory) { pool = all }
         else { pool = itemCache.filter { $0.key.hasPrefix("\(c.type.rawValue)|") }.flatMap(\.value) }
-        pool = pool.filter { $0.key == c.key || !hidden.contains($0.categoryId ?? "") }
-        return Variants.find(c, in: pool)
+        let p = pool
+        // Eşleştirme arka planda (ekran takılmasın)
+        return await Task.detached(priority: .userInitiated) {
+            Variants.find(c, in: p.filter { $0.key == c.key || !hidden.contains($0.categoryId ?? "") })
+        }.value
     }
 }
